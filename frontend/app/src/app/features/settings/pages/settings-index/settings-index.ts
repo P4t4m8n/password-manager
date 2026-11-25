@@ -1,6 +1,5 @@
 import { Component, inject } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { BehaviorSubject } from 'rxjs/internal/BehaviorSubject';
 import { AsyncPipe } from '@angular/common';
 
 import { ToastService } from '../../../../core/toast/services/toast-service';
