@@ -1,11 +1,10 @@
 import { test as base, Page } from '@playwright/test';
 import { AuthPage } from '../page-objects/auth.page';
-import type { IAuthSignUpDto } from '../../src/app/features/auth/interfaces/auth.interface';
-import { createTestUser } from './data.fixture';
+import { createTestUser, type TTestUser } from './data.fixture';
 
 type AuthFixtures = {
   authenticatedPage: Page;
-  testUser: Required<IAuthSignUpDto>;
+  testUser: TTestUser;
   authPage: AuthPage;
 };
 
@@ -27,7 +26,7 @@ export const test = base.extend<AuthFixtures>({
     const authPage = new AuthPage(page);
 
     await authPage.goto();
-    await authPage.signUp({ ...testUser, masterPassword: testUser.encryptedMasterKeyWithRecovery });
+    await authPage.signUp(testUser);
 
     await page.waitForURL(/\/entries/);
 

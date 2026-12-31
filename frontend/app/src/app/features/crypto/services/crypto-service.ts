@@ -32,13 +32,14 @@ export class CryptoService {
         mode: masterPasswordSaveMode,
       });
 
-      if (!masterPassword) {
+      const salt = this.#masterPasswordSaltSessionService.currentSalt;
+      if (!masterPassword || !salt) {
         return false;
       }
 
       await this.deriveMasterEncryptionKey({
         masterPassword: masterPassword,
-        saltBuffer: this.base64ToArrayBuffer(this.#masterPasswordSaltSessionService.currentSalt!),
+        saltBuffer: this.base64ToArrayBuffer(salt),
       });
 
       this.#masterKey = masterPassword ?? null;
@@ -334,23 +335,65 @@ export class CryptoService {
     }
   }
 
-  async initializeMasterPassword(): Promise<void> {
-    if (await this.checkEncryptionKeyInitialized()) return;
+  /**
+   * Derives the key from `masterPassword` and keeps it only if it decrypts the
+   * verification token. On a wrong password the previous key state is restored.
+   */
+  async unlockWithMasterPassword({
+    masterPassword,
+    salt,
+    verification,
+    verificationIV,
+  }: {
+    masterPassword: string;
+    salt: string;
+    verification: string;
+    verificationIV: string;
+  }): Promise<boolean> {
+    const previousKey = this.#encryptionKey;
+    const previousMasterKey = this.#masterKey;
 
-    const masterPassword = await this.#masterPasswordDialogService.openDialog({
-      mode: 'unlock',
+    await this.deriveMasterEncryptionKey({
+      masterPassword,
+      saltBuffer: this.base64ToArrayBuffer(salt),
     });
 
-    if (!masterPassword) {
-      throw new Error('Master password is required to initialize encryption key.');
+    const isValid = await this.verifyMasterPassword(verification, verificationIV);
+    if (!isValid) {
+      this.#encryptionKey = previousKey;
+      this.#masterKey = previousMasterKey;
     }
+    return isValid;
+  }
+
+  async initializeMasterPassword(): Promise<void> {
+    if (await this.checkEncryptionKeyInitialized()) return;
 
     if (!this.#masterPasswordSaltSessionService.checkSaltInitialized()) {
       throw new Error('Master password salt is missing.');
     }
-    const saltBuffer = this.base64ToArrayBuffer(this.#masterPasswordSaltSessionService.currentSalt);
+    const salt = this.#masterPasswordSaltSessionService.currentSalt;
+    const verification = this.#masterPasswordSaltSessionService.verification;
+    if (!verification) {
+      throw new Error('Master password verification data is missing.');
+    }
 
-    await this.deriveMasterEncryptionKey({ masterPassword, saltBuffer });
+    let errorMessage: string | undefined;
+    while (true) {
+      const masterPassword = await this.#masterPasswordDialogService.openDialog({
+        mode: 'unlock',
+        errorMessage,
+      });
+
+      if (!masterPassword) {
+        throw new Error('Master password is required to initialize encryption key.');
+      }
+
+      if (await this.unlockWithMasterPassword({ masterPassword, salt, ...verification })) {
+        return;
+      }
+      errorMessage = 'Incorrect master password';
+    }
   }
 
   async handleDecryptMasterKeyWithRecovery({

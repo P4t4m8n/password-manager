@@ -11,7 +11,7 @@ import {
 } from '@angular/forms';
 import { AsyncPipe, TitleCasePipe } from '@angular/common';
 
-import { BehaviorSubject, map, Subscription, tap } from 'rxjs';
+import { BehaviorSubject, map } from 'rxjs';
 
 import { AuthHttpService } from '../../services/auth-http-service';
 import { ErrorService } from '../../../../core/services/error-service';
@@ -212,48 +212,114 @@ export class AuthIndex {
 
     this.#loadingService.setSaving(true);
 
-    this.#authHttpService
-      .signIn(signInDto)
-      .pipe(
-        tap(async (res) => {
-          // const { masterPasswordVerification, masterPasswordVerificationIV } = res.data;
+    this.#authHttpService.signIn(signInDto).subscribe({
+      next: async (res) => {
+        this.#loadingService.setSaving(false);
 
-          // if (masterPasswordVerification && masterPasswordVerificationIV) {
-          //   const isValid = await this.#cryptoService.verifyMasterPassword(
-          //     masterPasswordVerification,
-          //     masterPasswordVerificationIV,
-          //   );
-          //   console.log("🚀 ~ AuthIndex ~ tap ~ isValid:", isValid)
+        try {
+          const { masterPasswordSalt, masterPasswordVerification, masterPasswordVerificationIV } =
+            res.data;
 
-          //   if (!isValid) {
-          //     this.authSignInFormGroup.get('masterPassword')?.setErrors({
-          //       serverError: 'Incorrect master password',
-          //     });
-          //     this.#loadingService.setSaving(false);
-          //     return;
-          //   }
-          // }
-          const masterPassword = await this.#masterPasswordDialogService.openDialog({
-            mode: 'unlock',
+          // No salt: the account was created but master password setup never finished.
+          if (!masterPasswordSalt) {
+            await this.#setupMasterPassword();
+            return;
+          }
+
+          if (!masterPasswordVerification || !masterPasswordVerificationIV) {
+            throw new Error('Master password verification data is missing for this account.');
+          }
+
+          const isUnlocked = await this.#unlockWithMasterPassword({
+            salt: masterPasswordSalt,
+            verification: masterPasswordVerification,
+            verificationIV: masterPasswordVerificationIV,
           });
-          console.log("🚀 ~ AuthIndex ~ masterPassword:", masterPassword)
 
-          this.#router.navigate(['/entries']);
-        }),
-      )
-      .subscribe({
-        error: (err) => {
-          this.#errorService.handleError(err, {
-            formGroup: this.authSignInFormGroup,
-            showToast: true,
-          });
-          this.#loadingService.setSaving(false);
-        },
-        complete: () => {
-          this.#loadingService.setSaving(false);
-        },
-      });
+          // The dialog's "Forgot Master Password?" link starts its own navigation to recovery.
+          if (!isUnlocked && this.#router.currentNavigation()) return;
+
+          this.#router.navigate(['/', PASSWORD_ENTRIES_PATHS.passwordEntries]);
+        } catch (err) {
+          this.#errorService.handleError(err, { showToast: true });
+        }
+      },
+      error: (err) => {
+        this.#errorService.handleError(err, {
+          formGroup: this.authSignInFormGroup,
+          showToast: true,
+        });
+        this.#loadingService.setSaving(false);
+      },
+    });
     return;
+  }
+
+  /**
+   * Prompts for the master password until it passes verification or the user dismisses the dialog.
+   * Returns false when dismissed; the vault then stays locked until the next unlock prompt.
+   */
+  async #unlockWithMasterPassword(credentials: {
+    salt: string;
+    verification: string;
+    verificationIV: string;
+  }): Promise<boolean> {
+    let errorMessage: string | undefined;
+
+    while (true) {
+      const masterPassword = await this.#masterPasswordDialogService.openDialog({
+        mode: 'unlock',
+        errorMessage,
+      });
+
+      if (!masterPassword) return false;
+
+      const isValid = await this.#cryptoService.unlockWithMasterPassword({
+        masterPassword,
+        ...credentials,
+      });
+
+      if (isValid) {
+        await this.#cryptoService.persistMasterPassword(masterPassword);
+        return true;
+      }
+
+      errorMessage = 'Incorrect master password';
+    }
+  }
+
+  async #setupMasterPassword(): Promise<void> {
+    const masterPassword = await this.#masterPasswordDialogService.openDialog({
+      mode: 'setup',
+    });
+
+    if (!masterPassword) return;
+
+    const credentials = await this.#cryptoService.handleMasterPasswordCreation(masterPassword);
+
+    await this.#masterPasswordHttpService.setupMasterPassword({
+      masterPasswordSalt: credentials.masterPasswordSalt,
+      encryptedMasterKeyWithRecovery: credentials.encryptedMasterKeyWithRecovery,
+      recoveryIV: credentials.recoveryIV,
+      masterPasswordVerification: credentials.masterPasswordVerification,
+      masterPasswordVerificationIV: credentials.masterPasswordVerificationIV,
+    });
+
+    await this.#cryptoService.persistMasterPassword(masterPassword);
+    await this.#recoveryPasswordDialogService.openDialog({
+      recoveryKey: credentials.recoveryKey,
+    });
+
+    const isNavToSettings = await this.#confirmationDialogService.openDialog({
+      title: 'Navigate to Settings',
+      message: 'Do you want to navigate to settings to review your account settings?',
+    });
+
+    const dest = isNavToSettings
+      ? ['/', SETTINGS_PATHS.settingsIndex]
+      : ['/', PASSWORD_ENTRIES_PATHS.passwordEntries];
+
+    this.#router.navigate(dest);
   }
 
   #signUp() {
@@ -278,38 +344,7 @@ export class AuthIndex {
     this.#authHttpService.signUp(signUpDto).subscribe({
       next: async () => {
         this.#loadingService.setSaving(false);
-
-        const masterPassword = await this.#masterPasswordDialogService.openDialog({
-          mode: 'setup',
-        });
-
-        if (!masterPassword) return;
-
-        const credentials = await this.#cryptoService.handleMasterPasswordCreation(masterPassword);
-
-        await this.#masterPasswordHttpService.setupMasterPassword({
-          masterPasswordSalt: credentials.masterPasswordSalt,
-          encryptedMasterKeyWithRecovery: credentials.encryptedMasterKeyWithRecovery,
-          recoveryIV: credentials.recoveryIV,
-          masterPasswordVerification: credentials.masterPasswordVerification,
-          masterPasswordVerificationIV: credentials.masterPasswordVerificationIV,
-        });
-
-        await this.#cryptoService.persistMasterPassword(masterPassword);
-        await this.#recoveryPasswordDialogService.openDialog({
-          recoveryKey: credentials.recoveryKey,
-        });
-
-        const isNavToSettings = await this.#confirmationDialogService.openDialog({
-          title: 'Navigate to Settings',
-          message: 'Do you want to navigate to settings to review your account settings?',
-        });
-
-        const dest = isNavToSettings
-          ? ['/', SETTINGS_PATHS.settingsIndex]
-          : ['/', PASSWORD_ENTRIES_PATHS.passwordEntries];
-
-        this.#router.navigate(dest);
+        await this.#setupMasterPassword();
       },
       error: (err) => {
         this.#errorService.handleError(err, {

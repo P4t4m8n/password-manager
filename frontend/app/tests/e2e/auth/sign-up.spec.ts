@@ -4,12 +4,22 @@ import { AuthPage } from '../../page-objects/auth.page';
 
 test.describe('Auth - Sign Up Flow', () => {
   let createdUserId: string | null = null;
-  const testUser = {
-    username: `TestUser_${Date.now()}`,
-    email: `test_user_${Date.now()}@example.com`,
-    password: 'Password123!',
-    masterPassword: 'MasterPassword123!',
+  // Usernames and emails are unique in the database, so every test gets its own user.
+  const createUser = () => {
+    const unique = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    return {
+      username: `TestUser_${unique}`,
+      email: `test_user_${unique}@example.com`,
+      password: 'Password123!',
+      masterPassword: 'MasterPassword123!',
+    };
   };
+  let testUser = createUser();
+
+  test.beforeEach(() => {
+    createdUserId = null;
+    testUser = createUser();
+  });
 
   test.afterEach(async () => {
     if (createdUserId) {
@@ -54,6 +64,13 @@ test.describe('Auth - Sign Up Flow', () => {
 
     expect(body.data.masterPasswordSalt).toBeDefined();
 
+    await expect(authPage.setupMasterPasswordDialog).toBeVisible();
+    const setupResponsePromise = page.waitForResponse((resp) =>
+      resp.url().toLowerCase().includes('master-password-recovery/setup')
+    );
+    await authPage.setupMasterPassword(testUser.masterPassword);
+    expect((await setupResponsePromise).status()).toBe(201);
+
     const recoveryDialog = page.locator('.dialog').filter({ hasText: 'Your Recovery Key' });
     await expect(recoveryDialog).toBeVisible();
     await expect(recoveryDialog.locator('.copy-con p')).not.toBeEmpty();
@@ -77,8 +94,10 @@ test.describe('Auth - Sign Up Flow', () => {
       authPage = new AuthPage(page);
       await authPage.goto();
       await authPage.toggleAuthModeLink.click();
-      // Click submit to trigger validation on all fields
-      await authPage.submitButton.click();
+      // Wait for the sign-up form to replace the sign-in form
+      await expect(authPage.usernameInput).toBeVisible();
+      // Submit the empty form to trigger validation on all fields
+      await authPage.submitEmptyForm();
     });
 
     test('should validate Username field', async () => {
@@ -121,14 +140,6 @@ test.describe('Auth - Sign Up Flow', () => {
       await expect(errorMsg).not.toBeVisible();
     });
 
-    test('should validate Master Password field', async () => {
-      const errorMsg = authPage.page.getByText('Master Password is required', { exact: true });
-      await expect(errorMsg).toBeVisible();
-
-      await authPage.masterPasswordInput.fill('MySecret');
-      await expect(errorMsg).not.toBeVisible();
-    });
-
     test('should validate Password Mismatch', async () => {
       await authPage.passwordInput.fill('Password123');
       await authPage.confirmPasswordInput.fill('Password456');
@@ -150,6 +161,35 @@ test.describe('Auth - Sign Up Flow', () => {
       const errorMsg = authPage.page.getByText('Username cannot exceed 100 characters');
       await expect(errorMsg).toBeVisible();
     });
+  });
+
+  test('should validate the Master Password setup dialog', async ({ page }) => {
+    const authPage = new AuthPage(page);
+    await authPage.goto();
+    await authPage.fillSignUpForm(testUser);
+
+    const signUpResponsePromise = page.waitForResponse((resp) =>
+      resp.url().toLowerCase().includes('sign-up')
+    );
+    await authPage.submitButton.click();
+    createdUserId = (await (await signUpResponsePromise).json()).data?.user?.id;
+
+    const setupDialog = authPage.setupMasterPasswordDialog;
+    const setPasswordButton = setupDialog.getByRole('button', { name: 'Set Password' });
+    const mismatchMsg = setupDialog.getByText('Passwords do not match');
+
+    await expect(setupDialog).toBeVisible();
+    // Setup cannot be skipped: no Cancel button, and nothing to submit yet
+    await expect(setupDialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+    await expect(setPasswordButton).toBeDisabled();
+
+    await authPage.fillMasterPasswordSetup('MySecret', 'OtherSecret');
+    await expect(mismatchMsg).toBeVisible();
+    await expect(setPasswordButton).toBeDisabled();
+
+    await authPage.fillMasterPasswordSetup('MySecret');
+    await expect(mismatchMsg).not.toBeVisible();
+    await expect(setPasswordButton).toBeEnabled();
   });
 
   test('should trim whitespace from Username and Email', async ({ page }) => {
@@ -195,19 +235,17 @@ test.describe('Auth - Sign Up Flow', () => {
     const body = await successResponse.json();
     createdUserId = body.data?.user?.id;
 
-    // Close recovery and confirm dialogs
-    const recoveryDialog = page.locator('.dialog').filter({ hasText: 'Your Recovery Key' });
-    await recoveryDialog.getByRole('button', { name: 'Close' }).click();
-    const confirmDialog = page.locator('.dialog').filter({ hasText: 'Navigate to Settings' });
-    await confirmDialog.getByRole('button', { name: 'Cancel' }).click();
+    // Finish master password setup, then close recovery and confirm dialogs
+    await authPage.setupMasterPassword(user1User.masterPassword);
+    await authPage.dismissPostSetupDialogs();
 
     // Sign Out after first successful sign-up
-    await page.getByRole('button', { name: 'Sign Out' }).click();
+    await authPage.signOut();
 
     // Now attempt to sign up again with the SAME email
     await authPage.goto();
 
-    await authPage.fillSignUpForm({ ...user1User, username: 'OtherUser' });
+    await authPage.fillSignUpForm({ ...user1User, username: `Other_${testUser.username}` });
 
     const errorResponsePromise = page.waitForResponse(
       (resp) => resp.url().toLowerCase().includes('sign-up') && resp.status() !== 201
@@ -223,7 +261,7 @@ test.describe('Auth - Sign Up Flow', () => {
   test('should handle XSS and Injection payloads safely', async ({ page }) => {
     const authPage = new AuthPage(page);
 
-    const xssPayload = "<script>alert('XSS')</script>";
+    const xssPayload = `<script>alert('XSS_${Date.now()}_${Math.random().toString(36).substring(2, 8)}')</script>`;
 
     const maliciousUser = {
       ...testUser,

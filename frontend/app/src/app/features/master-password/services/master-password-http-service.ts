@@ -44,6 +44,10 @@ export class MasterPasswordHttpService extends AbstractHttpService<IMasterPasswo
             );
           }
           this.#masterPasswordSaltSessionService.masterPasswordSalt = res.data;
+          this.#masterPasswordSaltSessionService.setVerification(
+            dto.masterPasswordVerification,
+            dto.masterPasswordVerificationIV
+          );
         }),
         catchError((err) => this.handleError(err, { showToast: false }))
       );
@@ -57,6 +61,10 @@ export class MasterPasswordHttpService extends AbstractHttpService<IMasterPasswo
           tap((res) => {
             if (res.data) {
               this.#masterPasswordSaltSessionService.masterPasswordSalt = res.data;
+              this.#masterPasswordSaltSessionService.setVerification(
+                dto.masterPasswordVerification,
+                dto.masterPasswordVerificationIV
+              );
             }
           }),
           catchError((err) => this.handleError(err, { showToast: true }))

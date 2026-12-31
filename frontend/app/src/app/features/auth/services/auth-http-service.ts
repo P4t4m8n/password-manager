@@ -52,7 +52,7 @@ export class AuthHttpService extends AbstractHttpService<IUserDTO> {
     return this.httpClient.post(`${this.ENDPOINT}/Sign-out`, {}, { withCredentials: true }).pipe(
       tap(() => {
         this.updateState(null);
-        this.#masterPasswordSaltSessionService.masterPasswordSalt = null;
+        this.#masterPasswordSaltSessionService.clear();
         this.#userSettingsStateService.updateState(null);
         this.#cryptoService.clearSensitiveData();
       }),
@@ -84,7 +84,7 @@ export class AuthHttpService extends AbstractHttpService<IUserDTO> {
         }),
         catchError(() => {
           this.updateState(null);
-          this.#masterPasswordSaltSessionService.masterPasswordSalt = null;
+          this.#masterPasswordSaltSessionService.clear();
           return of(null);
         }),
       );
@@ -95,10 +95,15 @@ export class AuthHttpService extends AbstractHttpService<IUserDTO> {
   }
 
   #updateStatesData(res: IHttpResponseDto<IAuthResponseDto>): void {
-    const { user } = res.data;
+    const { user, masterPasswordSalt, masterPasswordVerification, masterPasswordVerificationIV } =
+      res.data;
     this.updateState(user);
     this.#userSettingsStateService.updateState(user?.settings ?? null);
-    // this.#masterPasswordSaltSessionService.masterPasswordSalt = masterPasswordSalt;
-    // this.#cryptoService.persistMasterPassword(masterPassword);
+    // `|| null`: an empty salt (no master password set up yet) must not count as initialized.
+    this.#masterPasswordSaltSessionService.masterPasswordSalt = masterPasswordSalt || null;
+    this.#masterPasswordSaltSessionService.setVerification(
+      masterPasswordVerification,
+      masterPasswordVerificationIV,
+    );
   }
 }

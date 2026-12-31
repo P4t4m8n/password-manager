@@ -9,15 +9,15 @@ export function generateUsername(): string {
   return `test-user_${Date.now()}_${Math.random().toString(36).substring(7)}`;
 }
 
-export function createTestUser(): Required<IAuthSignUpDto> {
+export type TTestUser = Required<IAuthSignUpDto> & { masterPassword: string };
+
+export function createTestUser(): TTestUser {
   return {
     email: generateTestEmail(),
     username: generateUsername(),
     password: 'SecurePassword123!',
     confirmPassword: 'SecurePassword123!',
-    encryptedMasterKeyWithRecovery: 'MasterPass123!',
-    recoveryIV: 'RecoveryIV123!',
-    masterPasswordSalt: 'MasterSalt123!',
+    masterPassword: 'MasterPass123!',
   };
 }
 

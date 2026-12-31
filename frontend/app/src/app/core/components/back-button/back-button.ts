@@ -21,6 +21,6 @@ export class BackButton {
       this.#router.navigate([this.locationPath]);
       return;
     }
-    this.#location.back();
+    this.#router.navigateByUrl('/');
   }
 }

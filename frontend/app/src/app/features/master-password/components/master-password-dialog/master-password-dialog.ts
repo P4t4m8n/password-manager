@@ -16,6 +16,7 @@ import { RevelInputPasswordDirective } from '../../../../core/directives/revel-i
 })
 export class MasterPasswordDialog extends AbstractDialog<string | null> {
   @Input() mode?: TMasterPasswordDialogMode = 'unlock';
+  @Input() errorMessage?: string;
 
   form = inject(FormBuilder).group({
     masterPassword: ['', Validators.required],
